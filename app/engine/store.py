@@ -638,14 +638,73 @@ class IndexStore:
 
     # -- writes ------------------------------------------------------------
 
+    #: How many pages one write transaction carries.
+    #:
+    #: Twenty was the batch size and it was too many: each row is an insert, a
+    #: tsvector computed by trigger, and a body trim, and on a 1.5 GB index the
+    #: transaction ran past the statement timeout. Every batch then logged
+    #: `persistence batch failed` and wrote nothing while the same rows stayed
+    #: pending, so the crawler re-fetched them for ever — ninety seconds a
+    #: batch, `0 indexed` every time.
+    PERSIST_CHUNK = 5
+
+    async def _persist_chunked(
+        self,
+        documents: Sequence[PageDocument],
+        queue_ids: Sequence[int],
+    ) -> PersistOutcome:
+        """Split a batch across several transactions and add up what landed."""
+        written = 0
+        closed = 0
+        duplicates = 0
+        urls: list[str] = []
+        committed_any = False
+        reason = ""
+
+        size = self.PERSIST_CHUNK
+        for start in range(0, len(documents), size):
+            chunk = list(documents[start : start + size])
+            chunk_ids = list(queue_ids[start : start + size]) if queue_ids else []
+            outcome = await self.persist_batch(chunk, chunk_ids)
+            if not outcome.committed:
+                reason = outcome.reason
+                logger.warning("persist chunk failed, continuing: %s", outcome.reason)
+                continue
+            committed_any = True
+            written += outcome.pages_written
+            closed += outcome.queue_closed
+            duplicates += outcome.duplicates
+            urls.extend(outcome.urls)
+
+        total_pages, total_sites = await self._counts()
+        return PersistOutcome(
+            pages_written=written,
+            total_pages=total_pages,
+            sites_written=total_sites,
+            queue_closed=closed,
+            duplicates=duplicates,
+            committed=committed_any,
+            reason=reason,
+            urls=urls,
+        )
+
     async def persist_batch(
         self,
         documents: Sequence[PageDocument],
         queue_ids: Sequence[int] = (),
     ) -> PersistOutcome:
-        """Write pages and close their queue rows in one atomic batch."""
+        """Write pages in chunks small enough to commit.
+
+        A chunk that times out is reported and skipped; the rows it carried stay
+        pending and are retried, and the rest of the batch still lands. The
+        alternative — one transaction for all twenty — loses everything on the
+        first slow statement.
+        """
         if not documents and not queue_ids:
             return PersistOutcome(committed=True, reason="nothing to write")
+
+        if len(documents) > self.PERSIST_CHUNK:
+            return await self._persist_chunked(documents, queue_ids)
 
         statements: list[tuple[str, Sequence[Any]]] = [("BEGIN IMMEDIATE", ())]
 
