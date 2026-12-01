@@ -557,6 +557,18 @@ class Orchestrator:
             else:
                 outcome.paused = index_outcome.paused
                 logger.warning("batch not persisted: %s", index_outcome.reason)
+                if not index_outcome.paused:
+                    # A write that failed leaves its rows pending, and the next
+                    # batch picks the same URLs and fails the same way — for
+                    # ever, at ninety seconds a round. Park them as retryable
+                    # so they leave the pending set and return after a cooldown.
+                    # The reason has to be one the re-arm allowlist knows, or
+                    # the rows sit in `failed` permanently: it re-arms `timeout`,
+                    # `http_error:*` and `http_status:5*` and nothing else.
+                    parked = await self._store.mark_retryable_failed(
+                        queue_ids, "timeout"
+                    )
+                    outcome.queue_failed += parked
 
         # Drain mode: the frontier is being emptied on purpose, so a parsed page
         # contributes nothing. Its links are dropped rather than queued — that is

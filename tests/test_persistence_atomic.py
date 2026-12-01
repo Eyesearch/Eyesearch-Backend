@@ -342,3 +342,53 @@ async def test_a_skipped_row_says_why(client):
     row = tuple([tuple(r) for r in result.rows][0])
     assert row[0] == "skipped"
     assert row[1] == "already_indexed"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_larger_than_one_chunk_still_lands(client, store):
+    """Twenty rows in one transaction timed out on a 1.5 GB index.
+
+    Each chunk commits on its own, so a slow statement loses its five rows
+    rather than the whole batch.
+    """
+    from app.engine.store import PageDocument
+
+    documents = [
+        PageDocument(
+            url=f"https://chunk.example.in/p{i}",
+            domain="chunk.example.in",
+            title=f"Page {i}",
+            description="d",
+            body_text="body text for the page " * 20,
+            digest=f"chunk-digest-{i}",
+        )
+        for i in range(12)
+    ]
+
+    outcome = await store.persist_batch(documents)
+
+    assert outcome.committed is True
+    assert outcome.pages_written == 12
+    assert store.PERSIST_CHUNK < 12
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_is_parked_as_retryable(client, store):
+    """A row whose write failed must not stay pending, or it spins for ever."""
+    await client.execute(
+        "INSERT INTO crawl_queue (url, domain, status, priority) "
+        "VALUES ('https://spin.example.in/a', 'spin.example.in', 'pending', 5)"
+    )
+    rowid = int(
+        (await client.execute(
+            "SELECT id FROM crawl_queue WHERE url = 'https://spin.example.in/a'"
+        )).rows[0][0]
+    )
+
+    await store.mark_retryable_failed([rowid], "timeout")
+
+    status = (await client.execute(
+        "SELECT status, last_error FROM crawl_queue WHERE id = ?", (rowid,)
+    )).rows[0]
+    assert status[0] == "failed"
+    assert status[1] == "timeout"
