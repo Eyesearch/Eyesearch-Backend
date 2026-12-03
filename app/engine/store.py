@@ -638,75 +638,27 @@ class IndexStore:
 
     # -- writes ------------------------------------------------------------
 
-    #: How many pages one write transaction carries.
-    #:
-    #: Twenty was the batch size and it was too many: each row is an insert, a
-    #: tsvector computed by trigger, and a body trim, and on a 1.5 GB index the
-    #: transaction ran past the statement timeout. Every batch then logged
-    #: `persistence batch failed` and wrote nothing while the same rows stayed
-    #: pending, so the crawler re-fetched them for ever — ninety seconds a
-    #: batch, `0 indexed` every time.
-    PERSIST_CHUNK = 5
-
-    async def _persist_chunked(
-        self,
-        documents: Sequence[PageDocument],
-        queue_ids: Sequence[int],
-    ) -> PersistOutcome:
-        """Split a batch across several transactions and add up what landed."""
-        written = 0
-        closed = 0
-        duplicates = 0
-        urls: list[str] = []
-        committed_any = False
-        reason = ""
-
-        size = self.PERSIST_CHUNK
-        for start in range(0, len(documents), size):
-            chunk = list(documents[start : start + size])
-            chunk_ids = list(queue_ids[start : start + size]) if queue_ids else []
-            outcome = await self.persist_batch(chunk, chunk_ids)
-            if not outcome.committed:
-                reason = outcome.reason
-                logger.warning("persist chunk failed, continuing: %s", outcome.reason)
-                continue
-            committed_any = True
-            written += outcome.pages_written
-            closed += outcome.queue_closed
-            duplicates += outcome.duplicates
-            urls.extend(outcome.urls)
-
-        total_pages, total_sites = await self._counts()
-        return PersistOutcome(
-            pages_written=written,
-            total_pages=total_pages,
-            sites_written=total_sites,
-            queue_closed=closed,
-            duplicates=duplicates,
-            committed=committed_any,
-            reason=reason,
-            urls=urls,
-        )
-
     async def persist_batch(
         self,
         documents: Sequence[PageDocument],
         queue_ids: Sequence[int] = (),
     ) -> PersistOutcome:
-        """Write pages in chunks small enough to commit.
-
-        A chunk that times out is reported and skipped; the rows it carried stay
-        pending and are retried, and the rest of the batch still lands. The
-        alternative — one transaction for all twenty — loses everything on the
-        first slow statement.
-        """
+        """Write pages and close their queue rows in one atomic batch."""
         if not documents and not queue_ids:
             return PersistOutcome(committed=True, reason="nothing to write")
 
-        if len(documents) > self.PERSIST_CHUNK:
-            return await self._persist_chunked(documents, queue_ids)
-
-        statements: list[tuple[str, Sequence[Any]]] = [("BEGIN IMMEDIATE", ())]
+        statements: list[tuple[str, Sequence[Any]]] = [
+            ("BEGIN IMMEDIATE", ()),
+            # This box's disk is the bottleneck, not the CPU: `pg_stat_activity`
+            # shows the write path waiting on `DataFileRead`, and a five-row
+            # transaction was running past a twenty-second statement timeout.
+            # `synchronous_commit = off` lets the commit return without waiting
+            # for the WAL flush. The database stays consistent — a crash can
+            # lose the last fraction of a second of commits, which for a crawler
+            # means re-fetching a few pages, and that is what the retry path is
+            # for. The alternative is losing the whole batch every time.
+            ("SET LOCAL synchronous_commit = off", ()),
+        ]
 
         for document in documents:
             statements.append(
@@ -717,6 +669,7 @@ class IndexStore:
                 )
             )
 
+        pages_start = len(statements)
         for document in documents:
             statements.append(
                 (
@@ -737,6 +690,7 @@ class IndexStore:
                 )
             )
 
+        queue_start = len(statements)
         for rowid in queue_ids:
             statements.append(
                 (
@@ -802,8 +756,11 @@ class IndexStore:
             logger.error("persistence batch failed: %s", error)
             return PersistOutcome(committed=False, reason=str(error))
 
-        pages_start = 1 + len(documents)
-        queue_start = pages_start + len(documents)
+        # The offsets are recorded where the statements are built, not derived
+        # from the batch size. They were derived, and adding one transaction
+        # setting in front of the inserts shifted every slice by one: the
+        # quality-score assertion started reading the wrong row.
+
         page_inserts = results[pages_start:queue_start]
         queue_updates = results[queue_start : queue_start + len(queue_ids)]
         total_pages, total_sites = await self._counts()

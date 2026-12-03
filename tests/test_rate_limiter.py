@@ -279,8 +279,12 @@ async def test_a_page_write_sends_quality_score_as_a_json_number():
         if body["requests"] and "BEGIN IMMEDIATE" in body["requests"][0]["stmt"]["sql"]
     )
     requests = batch["requests"]
-    # 0 BEGIN, 1 sites, 2 pages, ...
-    page_args = requests[2]["stmt"]["args"]
+    # 0 BEGIN, 1 synchronous_commit, 2 sites, 3 pages, ...
+    page_args = next(
+        request["stmt"]["args"]
+        for request in requests
+        if "INSERT INTO pages" in request["stmt"]["sql"]
+    )
 
     assert page_args[5] == {"type": "float", "value": 0.999}
 
