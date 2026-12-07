@@ -31,7 +31,9 @@ CHANNELS: tuple[dict[str, str], ...] = (
 
 FEED_URL = "https://www.youtube.com/feeds/videos.xml"
 GOLD_URL = "https://api.gold-api.com/price/XAU"
-FX_URL = "https://api.frankfurter.app/latest?from=USD&to=INR"
+# The old host answers 301 to this one; httpx does not follow redirects by
+# default, so the card read "Redirect response 301" and showed nothing.
+FX_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=INR"
 
 #: YouTube's feed is a few minutes behind at worst; the gold quote moves during
 #: the day, so it is re-read more often.
@@ -71,6 +73,9 @@ def _http() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
             timeout=httpx.Timeout(8.0),
+            # A source that moves is a source that 301s, and a redirect that is
+            # not followed reads as an outage.
+            follow_redirects=True,
             headers={"User-Agent": "Eyesearch/1.0 (+https://eyesearch.github.io/Eyesearch/)"},
         )
     return _client

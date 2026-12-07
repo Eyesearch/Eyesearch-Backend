@@ -254,6 +254,14 @@ async def migrate_legacy_schema(
     return found
 
 
+#: How many rows one backfill statement rewrites. Small enough that a batch
+#: finishes inside the statement timeout even on a busy disk.
+BACKFILL_BATCH_ROWS = 2000
+#: A ceiling on the loop, so a table that is still being written cannot hold
+#: startup open forever. 250 batches is 500,000 rows.
+BACKFILL_MAX_BATCHES = 250
+
+
 async def resync_fts(client: LibsqlClient) -> bool:
     """Rebuild the FTS index when it has drifted from `pages`.
 
@@ -273,16 +281,32 @@ async def resync_fts(client: LibsqlClient) -> bool:
         # The trigger keeps search_vector in step on every write, so there is no
         # separate index to drift. Touching the title column re-fires it for any
         # row that predates the trigger.
-        try:
-            # Re-firing the trigger for rows that predate it. `rows_affected`
-            # tells the caller whether anything actually needed doing.
-            result = await client.execute(
-                "UPDATE pages SET title = title WHERE search_vector IS NULL"
-            )
-        except LibsqlError as error:
-            logger.debug("could not backfill search_vector: %s", error)
-            return False
-        return int(result.rows_affected or 0) > 0
+        #
+        # In batches, because one statement over the whole table is a statement
+        # that can run past the timeout on a large index — and a backfill that
+        # times out leaves every old row unsearchable while the process reports
+        # itself healthy. That is exactly how a 320k-page index came to answer
+        # every query with nothing.
+        repaired = 0
+        for _ in range(BACKFILL_MAX_BATCHES):
+            try:
+                result = await client.execute(
+                    "UPDATE pages SET title = title "
+                    "WHERE page_id IN ("
+                    "  SELECT page_id FROM pages WHERE search_vector IS NULL LIMIT ?"
+                    ")",
+                    (BACKFILL_BATCH_ROWS,),
+                )
+            except LibsqlError as error:
+                logger.warning("could not backfill search_vector: %s", error)
+                return repaired > 0
+            affected = int(result.rows_affected or 0)
+            repaired += affected
+            if affected < BACKFILL_BATCH_ROWS:
+                break
+        if repaired:
+            logger.warning("backfilled search_vector for %d pages", repaired)
+        return repaired > 0
 
     try:
         pages = await client.execute("SELECT COUNT(*) FROM pages")
