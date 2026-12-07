@@ -1617,7 +1617,7 @@ class IndexStore:
         )
 
         try:
-            result = await self._client.execute(sql, args)
+            result = await self._search_execute(sql, args)
         except LibsqlError as error:
             # The ranked query ran past the statement timeout. Ranking every
             # match is the expensive part, so drop it: take a bounded set of
@@ -1820,6 +1820,27 @@ class IndexStore:
             return hits
         return ([top, *siblings, *hits[1:]])[:limit]
 
+    async def _search_execute(self, sql: str, args: Sequence[Any]) -> Any:
+        """Run one search statement with the planner's bitmap scan turned off.
+
+        A common word matches a third of this index. A bitmap index scan builds
+        the whole bitmap — 115,000 entries — before it returns the first row, so
+        the `LIMIT` inside the candidate window applies to nothing; a plain index
+        scan stops after the rows asked for. The candidate window is a sample,
+        not a ranking, so the order the planner would have gained does not
+        matter.
+
+        `SET LOCAL` is scoped to the transaction, and `batch` opens one per call,
+        so no other caller inherits it.
+        """
+        results = await self._client.batch(
+            [
+                ("SET LOCAL enable_bitmapscan = off", ()),
+                (sql, args),
+            ]
+        )
+        return results[-1]
+
     async def _fast_search_safely(
         self,
         match_query: str,
@@ -1873,11 +1894,14 @@ class IndexStore:
             "LEFT JOIN sites s ON s.site_id = p.site_id "
             "LEFT JOIN categories c ON c.id = p.category_id "
             f"WHERE p.search_vector @@ to_tsquery('{SEARCH_CONFIG}', ?){filters} "
-            "ORDER BY p.page_id "
+            # No ORDER BY, on purpose. Ordering by page_id reads every match and
+            # sorts them before the LIMIT applies — 115k rows for a common word,
+            # which is the timeout this path exists to avoid. Without it the scan
+            # stops as soon as it has the rows asked for.
             "LIMIT ? OFFSET ?"
         )
         args: list[Any] = [match_query, *extra, FAST_CANDIDATE_LIMIT, offset]
-        result = await self._client.execute(sql, args)
+        result = await self._search_execute(sql, args)
         hits = [self._row_to_hit(row, tokens) for row in result.rows]
         for hit in hits:
             hit.degraded = True
