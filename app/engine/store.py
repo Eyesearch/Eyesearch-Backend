@@ -1304,6 +1304,27 @@ class IndexStore:
         )
         return int(result.scalar(0) or 0)
 
+    async def indexed_at_for(self, urls: Sequence[str]) -> dict[str, str]:
+        """When each of these pages was last crawled, for the card's age line.
+
+        A lookup by URL rather than another column on the search query: the
+        result rows are read positionally and the comment above `_row_to_hit`
+        records what happened the last time a column was inserted in the middle
+        of one. Ten URLs is one index scan.
+        """
+        unique = [url for url in dict.fromkeys(urls) if url]
+        if not unique:
+            return {}
+        placeholders = ", ".join("?" for _ in unique)
+        result = await self._client.execute(
+            f"SELECT url, indexed_at FROM pages WHERE url IN ({placeholders})",
+            tuple(unique),
+        )
+        return {
+            str(row[0]): row[1].isoformat() if hasattr(row[1], "isoformat") else str(row[1] or "")
+            for row in result.rows
+        }
+
     async def known_urls(self, urls: Sequence[str]) -> set[str]:
         """Which of these URLs are already indexed or already queued."""
         if not urls:

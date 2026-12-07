@@ -492,3 +492,30 @@ async def test_a_batch_is_not_empty_when_the_first_domains_have_nothing_eligible
     batch = await store.pending_batch(limit=5)
 
     assert [item.url for item in batch] == ["https://zzz.example.in/fresh"]
+
+
+@pytest.mark.asyncio
+async def test_each_result_carries_the_date_it_was_crawled(client, store):
+    """A card that says nothing about its age asks the reader to assume it is current."""
+    from app.engine.store import PageDocument
+
+    await store.persist_batch([
+        PageDocument(
+            url="https://age.example.in/page",
+            domain="age.example.in",
+            title="Age",
+            description="d",
+            body_text="body text for the page " * 10,
+            digest="age-digest",
+        )
+    ])
+
+    stamps = await store.indexed_at_for(["https://age.example.in/page"])
+
+    assert "https://age.example.in/page" in stamps
+    assert stamps["https://age.example.in/page"][:2] == "20"
+
+
+@pytest.mark.asyncio
+async def test_a_url_that_is_not_indexed_has_no_date(client, store):
+    assert await store.indexed_at_for(["https://nothing.example.in/x"]) == {}
