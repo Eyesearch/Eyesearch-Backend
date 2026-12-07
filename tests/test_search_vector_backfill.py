@@ -48,3 +48,58 @@ async def test_nothing_to_do_reports_nothing(client):
         (site, "https://fine.in/1", "Fine", "d", "body", "d1"),
     )
     assert await database.resync_fts(client) is False
+
+
+@pytest.mark.asyncio
+async def test_the_fallback_does_not_sort_the_whole_match_set(client):
+    """`ORDER BY page_id` reads and sorts every match before the LIMIT applies.
+
+    On a common word that is 115k rows, which is the timeout the fallback exists
+    to avoid — so the fallback must not carry an ORDER BY at all.
+    """
+    captured = {}
+
+    class Recorder:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def batch(self, statements):
+            captured["statements"] = statements
+            return await self._inner.batch(statements)
+
+        async def execute(self, sql, args=()):
+            return await self._inner.execute(sql, args)
+
+    from app.engine.store import IndexStore
+
+    store = IndexStore(Recorder(client))
+    await store._fast_search("india", "", [], 3, 0, ["india"])
+
+    (sql, _args), = [s for s in captured["statements"] if "ts_headline" not in s[0]][-1:]
+    assert "ORDER BY p.page_id" not in sql
+    assert "LIMIT" in sql
+
+
+@pytest.mark.asyncio
+async def test_search_turns_off_the_bitmap_scan(client):
+    """A bitmap scan builds 115k entries before the LIMIT can apply."""
+    captured = {}
+
+    class Recorder:
+        def __init__(self, inner):
+            self._inner = inner
+
+        async def batch(self, statements):
+            captured["statements"] = statements
+            return await self._inner.batch(statements)
+
+        async def execute(self, sql, args=()):
+            return await self._inner.execute(sql, args)
+
+    from app.engine.store import IndexStore
+
+    store = IndexStore(Recorder(client))
+    await store.search("india", limit=3)
+
+    first = captured["statements"][0][0]
+    assert first == "SET LOCAL enable_bitmapscan = off"
