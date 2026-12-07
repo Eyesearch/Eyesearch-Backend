@@ -103,3 +103,10 @@ async def test_a_cached_value_is_not_fetched_twice(monkeypatch):
     assert calls["n"] == len(feeds.CHANNELS), "the second call refetched"
     assert first == second
     feeds.reset_cache()
+
+
+@pytest.mark.asyncio
+async def test_the_gold_source_is_the_one_that_does_not_redirect():
+    """frankfurter.app answers 301; a redirect that is not followed is an outage."""
+    assert "api.frankfurter.dev" in feeds.FX_URL
+    assert "/v1/latest" in feeds.FX_URL
