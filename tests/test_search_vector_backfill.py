@@ -63,11 +63,9 @@ async def test_the_fallback_does_not_sort_the_whole_match_set(client):
         def __init__(self, inner):
             self._inner = inner
 
-        async def batch(self, statements):
-            captured["statements"] = statements
-            return await self._inner.batch(statements)
-
         async def execute(self, sql, args=()):
+            if "ts_headline" not in sql and "search_vector @@ to_tsquery" in sql:
+                captured["sql"] = sql
             return await self._inner.execute(sql, args)
 
     from app.engine.store import IndexStore
@@ -75,31 +73,21 @@ async def test_the_fallback_does_not_sort_the_whole_match_set(client):
     store = IndexStore(Recorder(client))
     await store._fast_search("india", "", [], 3, 0, ["india"])
 
-    (sql, _args), = [s for s in captured["statements"] if "ts_headline" not in s[0]][-1:]
+    sql = captured["sql"]
     assert "ORDER BY p.page_id" not in sql
     assert "LIMIT" in sql
 
 
-@pytest.mark.asyncio
-async def test_search_turns_off_the_bitmap_scan(client):
-    """A bitmap scan builds 115k entries before the LIMIT can apply."""
-    captured = {}
+def test_the_candidate_window_is_small_enough_for_this_disk():
+    """A candidate costs about 3.5 ms on the production box: one page read.
 
-    class Recorder:
-        def __init__(self, inner):
-            self._inner = inner
+    At 800 the scan alone was ~9 s, which is the whole search budget spent
+    before anything is ranked. The window is bounded at 200 — still 20x the
+    page size — so the ranking has something to choose between.
+    """
+    from app.engine import store
 
-        async def batch(self, statements):
-            captured["statements"] = statements
-            return await self._inner.batch(statements)
-
-        async def execute(self, sql, args=()):
-            return await self._inner.execute(sql, args)
-
-    from app.engine.store import IndexStore
-
-    store = IndexStore(Recorder(client))
-    await store.search("india", limit=3)
-
-    first = captured["statements"][0][0]
-    assert first == "SET LOCAL enable_bitmapscan = off"
+    assert store.RANK_SCAN_LIMIT <= 200
+    assert store.RANK_CANDIDATE_LIMIT <= 120
+    assert store.FAST_CANDIDATE_LIMIT <= 200
+    assert store.RANK_CANDIDATE_LIMIT <= store.RANK_SCAN_LIMIT

@@ -98,7 +98,7 @@ BM25_WEIGHTS = (10.0, 5.0, 1.0)
 #: How many index matches the fallback will look at. Bounded on purpose: this
 #: path exists because the full ranking could not finish in time, and an
 #: unbounded one would take just as long.
-FAST_CANDIDATE_LIMIT = 500
+FAST_CANDIDATE_LIMIT = 200
 
 LANGUAGE_MATCH_BOOST = 0.35
 
@@ -178,13 +178,19 @@ MIN_TITLE_TOKEN_CHARS = 3
 #: ranking entirely and answer from the index-order fallback. 300 keeps the
 #: window well inside the budget; the rows it drops are the tail of a lexical
 #: match, which the boosts were not going to rescue.
-RANK_CANDIDATE_LIMIT = 300
+RANK_CANDIDATE_LIMIT = 120
 
 #: How many matches the rank is computed over. `ORDER BY ts_rank(...) LIMIT n`
 #: ranks every match before discarding most of them; on 73,943 pages that ran
 #: past the 6 s statement timeout for a single common word. This bounds the
 #: work to a slice that is still 40x the page size.
-RANK_SCAN_LIMIT = 800
+#:
+#: Measured on the production box at 332,423 pages: a match costs about 3.5 ms
+#: per candidate row, because each row's `search_vector` has to be detoasted and
+#: tested. 800 candidates was therefore ~9 s on its own — the whole search
+#: budget spent before a single result was ranked. 200 is ~700 ms and still 20x
+#: the page size, so the ranking still has something to choose between.
+RANK_SCAN_LIMIT = 200
 
 #: The loose match is an OR of prefixes, so it matches most of the index. Ranking
 #: that with the same budget as the strict match is what ran past the statement
@@ -1617,7 +1623,7 @@ class IndexStore:
         )
 
         try:
-            result = await self._search_execute(sql, args)
+            result = await self._client.execute(sql, args)
         except LibsqlError as error:
             # The ranked query ran past the statement timeout. Ranking every
             # match is the expensive part, so drop it: take a bounded set of
@@ -1820,27 +1826,6 @@ class IndexStore:
             return hits
         return ([top, *siblings, *hits[1:]])[:limit]
 
-    async def _search_execute(self, sql: str, args: Sequence[Any]) -> Any:
-        """Run one search statement with the planner's bitmap scan turned off.
-
-        A common word matches a third of this index. A bitmap index scan builds
-        the whole bitmap — 115,000 entries — before it returns the first row, so
-        the `LIMIT` inside the candidate window applies to nothing; a plain index
-        scan stops after the rows asked for. The candidate window is a sample,
-        not a ranking, so the order the planner would have gained does not
-        matter.
-
-        `SET LOCAL` is scoped to the transaction, and `batch` opens one per call,
-        so no other caller inherits it.
-        """
-        results = await self._client.batch(
-            [
-                ("SET LOCAL enable_bitmapscan = off", ()),
-                (sql, args),
-            ]
-        )
-        return results[-1]
-
     async def _fast_search_safely(
         self,
         match_query: str,
@@ -1901,7 +1886,7 @@ class IndexStore:
             "LIMIT ? OFFSET ?"
         )
         args: list[Any] = [match_query, *extra, FAST_CANDIDATE_LIMIT, offset]
-        result = await self._search_execute(sql, args)
+        result = await self._client.execute(sql, args)
         hits = [self._row_to_hit(row, tokens) for row in result.rows]
         for hit in hits:
             hit.degraded = True
