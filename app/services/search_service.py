@@ -606,6 +606,17 @@ class SearchService:
             to_result(hit, brand=brand_by_host.get(_host_of(hit.url))).as_dict()
             for hit in hits
         ]
+        # When each page was crawled. A card that says nothing about its age is
+        # asking the reader to assume it is current, and an index cannot promise
+        # that. One lookup for the page's URLs, not a column on the ranked query.
+        try:
+            crawled = await self._store.indexed_at_for([hit.url for hit in hits])
+        except Exception:  # noqa: BLE001 - an age line is not worth a failed search
+            crawled = {}
+        for result in results:
+            stamp = crawled.get(result.get("url", ""))
+            if stamp:
+                result["indexed_at"] = stamp
 
         blended = await self._blend(query, results, federated_task)
 
