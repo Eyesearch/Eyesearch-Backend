@@ -46,7 +46,7 @@ from app.libsql_http import (
 )
 from app.indexer.rate_limit import TokenBucketLimiter
 from app.orchestrator import Orchestrator
-from app.services import answers
+from app.services import answers, feeds
 from app.services.search_service import SearchService, sanitise_query
 
 logger = logging.getLogger(__name__)
@@ -602,6 +602,37 @@ async def ready(request: Request) -> JSONResponse:
 # ---------------------------------------------------------------------------
 # Search, suggest, retrieve
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Home cards: news and the gold rate
+#
+# Fetched here, not in the browser: neither YouTube's feed nor the gold quote
+# sends an `Access-Control-Allow-Origin` header, so a `fetch` from the page is
+# refused before it starts. Unkeyed, like `/v1/search` — a static page cannot
+# keep a secret.
+# ---------------------------------------------------------------------------
+
+
+@app.get("/v1/feed/news")
+async def feed_news(
+    lang: str | None = Query(default=None, description="prefer en, hi or kn"),
+    limit: int = Query(default=6, ge=1, le=20),
+) -> JSONResponse:
+    try:
+        items = await feeds.news(lang=(lang or "").lower() or None, limit=limit)
+    except Exception as error:  # noqa: BLE001 - an outage is not a crash
+        raise AppError("upstream_unavailable", f"News feeds could not be read: {error}", 503, True) from error
+    return JSONResponse({"items": items, "took_ms": 0})
+
+
+@app.get("/v1/feed/gold")
+async def feed_gold() -> JSONResponse:
+    try:
+        rate = await feeds.gold()
+    except Exception as error:  # noqa: BLE001
+        raise AppError("upstream_unavailable", f"The gold rate could not be read: {error}", 503, True) from error
+    return JSONResponse(rate.as_dict())
 
 
 @app.get("/v1/search")
