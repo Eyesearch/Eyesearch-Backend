@@ -1,4 +1,4 @@
-"""Text helpers shared by the index, the parser and the federated fleet.
+"""Text helpers shared by the index and the parser.
 
 One home for truncation, because there were two behaviours: the parser cut by
 character index and produced "Rech" from "Recharge", while the courier cut at a

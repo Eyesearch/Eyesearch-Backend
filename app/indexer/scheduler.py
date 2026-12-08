@@ -32,7 +32,6 @@ ChroniclerReporterAgent = load_agent("30_chronicler_reporter_agent").ChroniclerR
 TrieAutosuggestAgent = load_agent("39_autosuggest_trie_agent").TrieAutosuggestAgent
 DisasterSnapshotAgent = load_agent("38_disaster_snapshot_agent").DisasterSnapshotAgent
 SupremeMarshalAgent = load_agent("50_supreme_marshal_agent").SupremeMarshalAgent
-FreeKnowledgeCourierAgent = load_agent("42_free_knowledge_courier").FreeKnowledgeCourierAgent
 
 logger = logging.getLogger(__name__)
 
@@ -162,8 +161,8 @@ def start_workers(
         )
         logger.info("revalidation worker started")
 
-    # The Marshal governs outbound work whether or not federation is on: it is
-    # the thing that decides whether any outbound call may happen at all.
+    # The Marshal governs outbound work: it is the thing that decides whether
+    # any outbound call may happen at all.
     orchestrator.marshal = SupremeMarshalAgent()
 
     # Federation is answered inside SearchService, where the blender has the

@@ -38,20 +38,6 @@ LIVE_AGENTS: tuple[str, ...] = (
 )
 
 
-#: The external fleet moved into `app.agents.federated/`, where the air gap is
-#: visible in the layout rather than implied by a comment. The old numbered names
-#: still resolve, because a rename that breaks every caller is a rename that gets
-#: reverted — and the callers here are the scheduler and the test suite.
-FEDERATED_ALIASES: dict[str, str] = {
-    "41_federated_horizon_agent": "app.agents.federated.horizon_agent",
-    "42_free_knowledge_courier": "app.agents.federated.knowledge_courier",
-    "43_external_seed_trapper": "app.agents.federated.seed_trapper",
-    "44_cross_source_sanitizer": "app.agents.federated.source_sanitizer",
-    "45_live_entity_extractor": "app.agents.federated.brand_extractor_agent",
-    "46_async_parallel_dispatcher": "app.agents.federated.parallel_dispatcher",
-}
-
-
 #: The crawl pipeline lives in `app/agents/pipeline/`, in the order a URL
 #: travels through it. The files keep their numbers, and the old flat names
 #: still resolve, so no caller changed when they moved.
@@ -70,13 +56,7 @@ PIPELINE_AGENTS: tuple[str, ...] = (
 
 
 def load_agent(name: str) -> ModuleType:
-    """Import one agent module by its file name.
-
-    A federated agent may be named by its old number or its new module path.
-    """
-    target = FEDERATED_ALIASES.get(name)
-    if target:
-        return import_module(target)
+    """Import one agent module by its file name."""
     if name in PIPELINE_AGENTS:
         return import_module(f"{__name__}.pipeline.{name}")
     return import_module(f"{__name__}.{name}")

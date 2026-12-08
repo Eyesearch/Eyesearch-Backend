@@ -15,15 +15,12 @@ from app.agents import load_agent
 def agent_files() -> list[str]:
     """Every agent module, wherever it lives.
 
-    The external fleet moved into `app/agents/federated/`, so a glob over the
-    numbered files alone counts 44 and calls six agents missing. They are not
-    missing; they are behind the air gap.
+    The flat numbered files and the crawl pipeline. The federated fleet was
+    removed with the external sources it spoke to.
     """
     agents = os.path.join(os.path.dirname(__file__), "..", "app", "agents")
     return sorted(
         glob.glob(os.path.join(agents, "[0-9]*.py"))
-        + [path for path in glob.glob(os.path.join(agents, "federated", "*.py"))
-           if not path.endswith("__init__.py")]
         + [path for path in glob.glob(os.path.join(agents, "pipeline", "*.py"))
            if not path.endswith("__init__.py")]
     )
@@ -32,19 +29,17 @@ def agent_files() -> list[str]:
 def module_name(path: str) -> str:
     """The importable name of an agent file.
 
-    A numbered local agent is `app.agents.44_x`; a federated one is
-    `app.agents.federated.source_sanitizer`. Deriving it from the path keeps the
-    test honest when the layout changes again.
+    Deriving it from the path keeps the test honest when the layout changes.
     """
     relative = os.path.relpath(path, os.path.join(os.path.dirname(__file__), ".."))
     return relative[:-3].replace(os.sep, ".")
 
 
-def test_there_are_fifty_three_agents():
-    # 44 numbered local agents + 9 federated: the six originals, the blender,
-    # and the Wikidata and SearXNG couriers. The count dropped by one when the
-    # live feed was removed — it ran beside the crawl and no longer exists.
-    assert len(agent_files()) == 53
+def test_the_agents_that_remain_are_the_ones_the_crawl_uses():
+    # Thirteen flat agents plus the ten in the pipeline. The twenty-one that
+    # nothing referenced and the federated fleet are gone; the King's contract
+    # audit globs this same set at boot, so a stale file is startup cost.
+    assert len(agent_files()) == 23
 
 
 @pytest.mark.parametrize("path", agent_files(), ids=os.path.basename)

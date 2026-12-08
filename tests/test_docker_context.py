@@ -116,7 +116,7 @@ def _read(name: str) -> str:
 
 
 def test_the_container_uses_the_host_network():
-    """The crawler and the federation calls need the VM's own interface.
+    """The crawler's outbound calls need the VM's own interface.
 
     In a bridge network the container has its own address, so outbound calls
     leave through a NAT the host's DNS64 does not describe, and the IPv6
