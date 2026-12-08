@@ -234,6 +234,12 @@ class PageDocument:
     #: Schema.org types from the page, used for classification only. Not a
     #: column: it describes the page, it is not part of the index.
     schema_types: list[str] = field(default_factory=list)
+    #: How many links the page carried, as capped by the parser. The quality
+    #: gate needs it to tell a page from a list of other pages: a category, a
+    #: tag page, a search-results page or page 4 of a paginated archive is
+    #: almost all links and almost no prose. Indexing it adds nothing a reader
+    #: can use, and it makes every real page harder to find.
+    link_count: int = 0
     category: str = ""
     category_code: str = ""
     sitelinks: list[dict[str, str]] = field(default_factory=list)
