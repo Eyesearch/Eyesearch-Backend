@@ -37,6 +37,7 @@ from app.engine.config import Settings, describe_database_target, get_settings
 from app.engine.entities import detect as detect_entity
 from app.engine.store import IndexStore
 from app.security import KeyLimiter, record_call, verify_key
+from app.indexer.autosuggest import ensure_autosuggest
 from app.indexer.scheduler import WorkerHandles, start_workers, stop_workers
 from app.libsql_http import (
     LibsqlClient,
@@ -255,23 +256,9 @@ async def _retry_bootstrap(app: FastAPI, client: LibsqlClient, settings: Setting
 
 
 async def _warm_autosuggest(service: "SearchService", orchestrator: Orchestrator) -> None:
-    """Build the trie from the index as soon as the database answers.
-
-    Runs once, in the background. A failure leaves the service on its database
-    fallback, which is correct and not worth failing boot over.
-    """
-    from app.agents import load_agent
-
-    trie_agent = load_agent("39_autosuggest_trie_agent").TrieAutosuggestAgent()
+    """Warm the shared trie; maintenance retries if startup fails."""
     try:
-        words = await service._store.client.execute(
-            "SELECT word, nentry FROM ts_stat('SELECT search_vector FROM pages') "
-            "ORDER BY nentry DESC LIMIT 20000"
-        )
-        added = trie_agent.rebuild([(str(row[0]), int(row[1])) for row in words.rows])
-        service.trie = trie_agent
-        orchestrator.autosuggest = trie_agent
-        logger.info("autosuggest trie warmed at boot with %d words", added)
+        await ensure_autosuggest(orchestrator, service)
     except Exception as error:  # noqa: BLE001 - the fallback is the database
         logger.info("autosuggest trie not warmed (%s); suggest falls back to the database", error)
 

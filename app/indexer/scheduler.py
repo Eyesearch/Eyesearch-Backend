@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass, field
 
 from app.agents import load_agent
+from app.indexer.autosuggest import ensure_autosuggest
 from app.indexer.maintenance import (
     purge_indexed_duplicates,
     sweep_and_requeue_legacy_pages,
@@ -29,10 +30,8 @@ KingOrchestratorAgent = load_agent("14_king_orchestrator_agent").KingOrchestrato
 RegentAgent = load_agent("21_regent_agent").RegentAgent
 MemoryJanitorAgent = load_agent("29_memory_janitor_agent").MemoryJanitorAgent
 ChroniclerReporterAgent = load_agent("30_chronicler_reporter_agent").ChroniclerReporterAgent
-TrieAutosuggestAgent = load_agent("39_autosuggest_trie_agent").TrieAutosuggestAgent
 DisasterSnapshotAgent = load_agent("38_disaster_snapshot_agent").DisasterSnapshotAgent
 SupremeMarshalAgent = load_agent("50_supreme_marshal_agent").SupremeMarshalAgent
-FreeKnowledgeCourierAgent = load_agent("42_free_knowledge_courier").FreeKnowledgeCourierAgent
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +204,6 @@ async def _maintain(orchestrator: Orchestrator, settings: Settings, handles: "Wo
     """
     janitor = MemoryJanitorAgent()
     chronicler = ChroniclerReporterAgent(orchestrator.store.client, settings, orchestrator)
-    autosuggest = TrieAutosuggestAgent()
     snapshots = DisasterSnapshotAgent(orchestrator.store.client, settings)
     interval = max(30.0, float(settings.maintenance_interval_seconds))
     since_report = 0.0
@@ -276,21 +274,9 @@ async def _maintain(orchestrator: Orchestrator, settings: Settings, handles: "Wo
                     logger.warning("capped-domain sweep failed: %s", error)
 
             if not autosuggest_built:
-                # Built once from the index, then kept: the trie answers
-                # keystrokes, and rebuilding it on every pass would spend more
-                # time than it saves.
+                # Startup and maintenance share one lock and one trie.
                 try:
-                    words = await orchestrator.store.client.execute(
-                        "SELECT word, nentry FROM ts_stat("
-                        "'SELECT search_vector FROM pages') ORDER BY nentry DESC LIMIT 20000"
-                    )
-                    added = autosuggest.rebuild([(str(r[0]), int(r[1])) for r in words.rows])
-                    orchestrator.autosuggest = autosuggest
-                    service = getattr(orchestrator, "search_service", None)
-                    if service is not None:
-                        service.trie = autosuggest
-                    autosuggest_built = True
-                    logger.info("autosuggest trie built with %d words", added)
+                    autosuggest_built = await ensure_autosuggest(orchestrator)
                 except Exception:
                     logger.debug("autosuggest rebuild deferred", exc_info=True)
 

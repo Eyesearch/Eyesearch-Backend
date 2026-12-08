@@ -47,13 +47,21 @@ class JanitorReport:
 
 
 def resident_bytes() -> int:
-    """Resident set size of this process.
+    """Current Linux process RSS; peak RSS only as a portable fallback.
 
-    `ru_maxrss` is kilobytes on Linux and bytes on macOS; the platform check
-    matters, because the wrong unit turns a 500 MB process into a 500 GB one.
+    Linux /proc/self/statm reports resident pages, not the high-water mark.
+    Using ru_maxrss alone prevents pressure controls from detecting recovery.
     """
+    linux = os.name == "posix" and os.uname().sysname == "Linux"
+    if linux:
+        try:
+            with open("/proc/self/statm", encoding="ascii") as handle:
+                resident_pages = int(handle.read().split()[1])
+            return resident_pages * int(os.sysconf("SC_PAGE_SIZE"))
+        except (OSError, ValueError, IndexError):
+            logger.debug("current RSS unavailable; using peak RSS", exc_info=True)
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(usage) * 1024 if os.name == "posix" and os.uname().sysname == "Linux" else int(usage)
+    return int(usage) * 1024 if linux else int(usage)
 
 
 class MemoryJanitorAgent:
