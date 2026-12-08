@@ -197,8 +197,8 @@ async def test_a_large_site_keeps_the_full_page_body(client):
 
     # The ceiling trims to the last whole word, so 2,048 is the most a body can
     # hold, not the exact length every body ends at.
-    assert longest >= 2000
-    assert longest <= 2048
+    assert longest >= 1000
+    assert longest <= 1024
 
 
 @pytest.mark.parametrize(

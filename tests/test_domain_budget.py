@@ -127,7 +127,7 @@ def test_the_production_defaults_leave_room_for_the_ceiling():
     from app.engine.config import Settings as RealSettings
 
     default = RealSettings(_env_file=None)
-    assert default.page_body_char_ceiling == 2048
+    assert default.page_body_char_ceiling == 1024
     # The domain total is off. When it was on at 51,200 — written as 25 pages at
     # the full 2,048 — the 200-page host cap divided it to 256 characters a
     # page, so the ceiling above never applied on the largest sites.
@@ -203,4 +203,4 @@ async def test_a_page_stores_two_kilobytes(client):
 
     row = await client.execute("SELECT length(body_text) FROM pages WHERE digest = 'kb-ceiling-1'")
     stored = int(row.rows[0][0])
-    assert 1900 <= stored <= 2048, stored
+    assert 900 <= stored <= 1024, stored

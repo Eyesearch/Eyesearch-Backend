@@ -332,13 +332,21 @@ class Settings(BaseSettings):
     #: This is the limit. `domain_body_budget_chars` below can impose a second,
     #: smaller one — it is off by default, because when it was on it divided
     #: across 200 pages and cut every page to 256 characters.
-    page_body_char_ceiling: int = 2048
+    #:
+    #: It was 2048. Measured on 332,423 pages: the average page kept 725
+    #: characters, so the ceiling itself almost never bound, but every character
+    #: kept is also a character in the search vector, and the two together are
+    #: what the table holds. A card quotes at most 300 characters and a search
+    #: matches on a sentence, so the second half of a 2 KB page was storage
+    #: nothing read. Halved to 1024: the body and the vector it feeds both halve,
+    #: and a page that answers in its first two sentences is unaffected.
+    page_body_char_ceiling: int = 1024
     #: How much of a page's prose is kept, chosen by sentence rather than by
     #: position. Keeping the opening characters keeps the navigation and drops
     #: the paragraph that answers a question; keeping the best sentences keeps
     #: something a card can quote. The ceiling above is the hard cap this must
     #: fit inside.
-    body_sentence_budget_chars: int = 1200
+    body_sentence_budget_chars: int = 900
     #: Total body text one domain may hold across all its pages. Zero means no
     #: domain backstop: the per-page ceiling is the only limit.
     #:

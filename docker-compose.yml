@@ -72,7 +72,12 @@ services:
 
     # The parser handles untrusted HTML; a runaway page should not be able to
     # exhaust the VM.
-    mem_limit: 1500m
+    # 1500m on a VM with a gigabyte of RAM. Docker enforces the cap by killing
+    # the container, not by keeping the host honest, so a limit above the
+    # machine's memory reserves nothing and evicts PostgreSQL's page cache
+    # instead — every random read went to disk. 700m leaves the rest to the
+    # database and the kernel.
+    mem_limit: 700m
     cpus: "1.5"
 
     healthcheck:
