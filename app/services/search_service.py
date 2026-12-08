@@ -478,46 +478,6 @@ def to_result(hit: SearchHit, *, brand: str | None = None) -> SearchResult:
     )
 
 
-class FederatedFallback:
-    """The external fleet, wrapped so a failure is a shrug rather than a 500.
-
-    Everything here is ephemeral. Results are dataclasses handed straight to the
-    caller; nothing is written to the store, the queue or the frontier. That is
-    the air gap, enforced at the only place a search request could cross it.
-    """
-
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-
-    async def search(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
-        """The fleet: courier, then sanitizer, converted once at the boundary.
-
-        This used to route through `FederatedHorizonAgent`, which carried its own
-        0.5-second budget and returned a single card. Both were superseded — the
-        courier now asks four sources and the sanitizer aggregates them — but the
-        horizon stayed in the path, so every query paid its shorter budget and
-        the log line `federation exceeded 0.50s` came from a component the
-        blender had already replaced.
-        """
-        from app.agents.federated import CrossSourceSanitizerAgent, FreeKnowledgeCourierAgent
-
-        courier = FreeKnowledgeCourierAgent(settings=self._settings)
-        cards = await courier.search(query, limit=limit)
-        aggregated = CrossSourceSanitizerAgent().aggregate(cards, limit=limit)
-        return [card.as_dict() for card in aggregated]
-
-
-#: How long the external fleet gets before the blender gives up and answers from
-#: the index alone.
-#:
-#: It was 800 ms. A live Wikipedia call measured 835-850 ms, so the task was
-#: cancelled just before it would have answered and the panel vanished — the log
-#: said "exceeded 800 ms" and nothing said the margin was the whole problem. The
-#: budget is a setting now, defaulting to 1500, so it can be tuned on the VM
-#: without a rebuild.
-FEDERATION_TIMEOUT_MS = get_settings().federation_timeout_ms
-
-
 class SearchService:
     """Search, suggest and retrieve over the index."""
 
@@ -530,7 +490,6 @@ class SearchService:
         self._store = store
         self._settings = settings or get_settings()
         self.cache = cache if cache is not None else SearchCache()
-        self._federation = FederatedFallback(self._settings)
 
     async def search(
         self,
@@ -554,10 +513,6 @@ class SearchService:
             cached["took_ms"] = 0
             return cached
 
-        # The federated leg starts before the index is queried, so the two run
-        # concurrently rather than one after the other. It is bounded by its own
-        # budget and may be cancelled; the store query is not.
-        federated_task = self._start_federation(query, size) if page_number == 1 else None
 
         # Fetch more than asked for, then keep at most a few per domain. Without
         # the over-fetch the cap would leave the page short whenever one site
@@ -573,8 +528,6 @@ class SearchService:
                 language=language,
             )
         except Exception:
-            if federated_task is not None:
-                federated_task.cancel()
             raise
         store_ms = int((time.perf_counter() - store_started) * 1000)
         # Kept before the cap narrows the list: a pool that came back full is a
@@ -618,8 +571,6 @@ class SearchService:
             if stamp:
                 result["indexed_at"] = stamp
 
-        blended = await self._blend(query, results, federated_task)
-
         if highlight:
             tokens = fts_tokens(query)
             for result in results:
@@ -638,13 +589,6 @@ class SearchService:
                 len(hits),
                 took_ms,
             )
-
-        # `results` stays the organic list. The frontend renders it today, and a
-        # card from a source we never crawled must not appear in the slot that
-        # means "we verified this page".
-        knowledge_cards = blended.get("knowledge_cards", [])
-        primary_card = blended.get("primary_card")
-        federated = bool(knowledge_cards)
 
         # One fact, three fields. The envelope used to derive `has_next_page`
         # and `total_pages` from the length of this page while `has_more` came
@@ -671,11 +615,9 @@ class SearchService:
             # is what lets the frontend disable Next instead of offering a page
             # that will always come back empty.
             "total_pages": (
-                1
-                if federated or not has_more
-                else max(page_number + 1, -(-len(results) // max(1, size)) + page_number)
+                1 if not has_more else max(page_number + 1, -(-len(results) // max(1, size)) + page_number)
             ),
-            "has_next_page": False if federated else has_more,
+            "has_next_page": has_more,
             "took_ms": took_ms,
             # The ranked query ran past the statement timeout and the index-only
             # path answered instead. Say so: under crawl load this is why an
@@ -686,73 +628,9 @@ class SearchService:
             "failed_providers": [],
             "filters": {"category": category, "language": language},
             "results": results,
-            # The rich panel, additive: a consumer that ignores these keys sees
-            # exactly what it saw before.
-            "knowledge_cards": knowledge_cards,
-            "primary_card": primary_card,
-            "blend": blended.get("meta", {}),
         }
         self.cache.set(key, payload)
         return payload
-
-    def _start_federation(self, query: str, size: int):
-        """Kick off the federated leg without awaiting it.
-
-        Started before the index query so the two overlap. Returns None when
-        federation is off, which the blender reads as "no external leg at all"
-        rather than "an external leg that failed".
-        """
-        if not self._settings.federation_enabled:
-            return None
-        try:
-            return asyncio.ensure_future(self._federation.search(query, limit=size))
-        except Exception as error:  # noqa: BLE001 - a fault here costs a panel
-            logger.warning("federation could not start: %s", error)
-            return None
-
-    async def _blend(self, query: str, organic: list[dict[str, Any]], federated_task) -> dict[str, Any]:
-        """Merge the two legs. The organic list is passed through untouched."""
-        from app.agents.federated import KnowledgeBlender
-
-        blender = KnowledgeBlender(timeout_ms=FEDERATION_TIMEOUT_MS)
-        if federated_task is None:
-            return await blender.blend(query, organic, None)
-        # The task already exists, so the factory hands the blender the running
-        # one rather than starting a second.
-        return await blender.blend(query, organic, lambda: federated_task)
-
-    async def _federated_fallback(self, query: str, size: int) -> list[dict[str, Any]]:
-        """Ask the external fleet, with a hard ceiling on how long it may take.
-
-        A fallback that can hang is worse than no fallback: the reader waits for
-        a page that was already empty. 800 ms is enough for a provider that is
-        going to answer and short enough that one that is not costs a blink.
-        """
-        if not self._settings.federation_enabled:
-            return []
-
-        # An explicit task, so a timeout can cancel it. `wait_for` cancels the
-        # coroutine it wraps, but a task created inside the courier can survive
-        # the wait and keep its socket open; cancelling here is what actually
-        # releases it.
-        task = asyncio.ensure_future(self._federation.search(query, limit=size))
-        try:
-            cards = await asyncio.wait_for(task, timeout=FEDERATION_TIMEOUT_MS / 1000.0)
-        except asyncio.TimeoutError:
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
-            logger.info("federation timed out after %d ms; task cancelled", FEDERATION_TIMEOUT_MS)
-            return []
-        except Exception as error:  # noqa: BLE001 - a fallback must never 500
-            logger.warning("federation failed: %s", error)
-            return []
-
-        # Already dicts by now — `FederatedFallback` did the conversion. Doing
-        # it again here would be the second conversion, and the one that breaks.
-        return [dict(card) for card in cards or []][:size]
 
     async def search_flat(
         self,

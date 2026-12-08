@@ -108,77 +108,7 @@ async def test_the_homepage_outranks_its_own_subdomain(client, store):
 
 
 # ---------------------------------------------------------------------------
-# 3. Celebrity cards
-# ---------------------------------------------------------------------------
-
-
-def test_a_card_that_never_names_the_query_is_dropped():
-    from app.agents.federated.knowledge_blender import KnowledgeBlender
-
-    assert KnowledgeBlender._names_the_query(
-        "phonepe", {"title": "PhonePe", "snippet": "an Indian payments company"}
-    )
-    assert not KnowledgeBlender._names_the_query(
-        "phonepe", {"title": "Dulquer Salmaan", "snippet": "an actor who endorsed an app"}
-    )
-
-
-def test_a_question_word_alone_does_not_qualify_a_card():
-    from app.agents.federated.knowledge_blender import KnowledgeBlender
-
-    assert not KnowledgeBlender._names_the_query(
-        "what is phonepe", {"title": "Karnataka", "snippet": "a state"}
-    )
-
-
-def test_the_ceiling_is_small_enough_to_be_a_footnote():
-    from app.agents.federated.knowledge_blender import DEFAULT_CARD_CEILING
-
-    assert DEFAULT_CARD_CEILING <= 5
-
-
-def test_there_is_a_relevance_floor():
-    from app.agents.federated.knowledge_blender import MIN_CARD_RELEVANCE
-
-    assert MIN_CARD_RELEVANCE > 0
-
-
-# ---------------------------------------------------------------------------
-# 4. Empty string in blend.sources
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_a_card_without_a_source_does_not_produce_an_empty_name():
-    import asyncio
-
-    from app.agents.federated.knowledge_blender import KnowledgeBlender
-
-    card = {"title": "KSRTC bus", "url": "https://a.in/x", "snippet": "KSRTC bus timings", "source": ""}
-    out = await KnowledgeBlender().blend(
-        "ksrtc bus timings", [], lambda: asyncio.sleep(0, result=[card])
-    )
-
-    assert "" not in out["meta"]["sources"]
-    assert out["meta"]["sources"] == ["eyesearch_index"]
-
-
-@pytest.mark.asyncio
-async def test_sources_are_trimmed():
-    import asyncio
-
-    from app.agents.federated.knowledge_blender import KnowledgeBlender
-
-    card = {"title": "KSRTC bus", "url": "https://a.in/x", "snippet": "KSRTC bus timings", "source": " wikipedia "}
-    out = await KnowledgeBlender().blend(
-        "ksrtc bus timings", [], lambda: asyncio.sleep(0, result=[card])
-    )
-
-    assert out["meta"]["sources"] == ["wikipedia"]
-
-
-# ---------------------------------------------------------------------------
-# 5. Ingestion stalling
+# 3. Ingestion stalling
 # ---------------------------------------------------------------------------
 
 

@@ -287,8 +287,6 @@ class Orchestrator:
 
     #: The autosuggest trie, once the maintenance loop has built it.
     autosuggest = None
-    #: The federated fleet, wired by the scheduler when federation is enabled.
-    federated = None
     marshal = None
 
     # -- accessors ---------------------------------------------------------
