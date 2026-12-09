@@ -71,7 +71,7 @@ async def test_the_enforcer_uses_the_uniform_ceiling(client):
     domains, purged = await strict.enforce_page_cap(cap=5, dry_run=True)
     assert domains == 1
     assert purged == 1
-    assert frontier.UNIFORM_HOST_CAP == 200
+    assert frontier.UNIFORM_HOST_CAP == 50
 
 
 @pytest.mark.asyncio

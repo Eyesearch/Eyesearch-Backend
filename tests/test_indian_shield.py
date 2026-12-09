@@ -52,7 +52,7 @@ def test_a_malformed_url_does_not_raise():
 def test_every_indian_host_has_the_same_ceiling(url):
     """One ceiling for the Indian web: a transport corporation deserves the
     same depth as a ministry, and content decides what fills it."""
-    assert frontier.get_host_hard_limit(url) == 200
+    assert frontier.get_host_hard_limit(url) == 50
 
 
 def test_a_foreign_host_has_no_ceiling_at_all():
@@ -60,7 +60,7 @@ def test_a_foreign_host_has_no_ceiling_at_all():
 
 
 def test_the_ceiling_is_one_number_and_zero():
-    assert frontier.UNIFORM_HOST_CAP == 200
+    assert frontier.UNIFORM_HOST_CAP == 50
     assert frontier.HARD_LIMIT_FOREIGN == 0
 
 
@@ -76,4 +76,4 @@ def test_a_state_transport_site_is_not_capped_like_a_mailbox():
     """The tiers are gone because they encoded a false assumption: a transport
     corporation is a public service with hundreds of useful pages, not five."""
     for url in ("https://ksrtc.in/x", "https://bescom.karnataka.gov.in/y", "https://bbmp.gov.in/z"):
-        assert frontier.get_host_hard_limit(url) == frontier.UNIFORM_HOST_CAP == 200
+        assert frontier.get_host_hard_limit(url) == frontier.UNIFORM_HOST_CAP == 50
