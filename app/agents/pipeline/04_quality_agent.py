@@ -33,6 +33,22 @@ MIN_BODY_CHARS = 80
 #: The description ceiling, from the parser that owns it.
 DESCRIPTION_CHAR_CAP = load_agent("03_parser_agent").DESCRIPTION_CHAR_CAP
 
+#: A page that is a list of other pages. A category, a tag page, a search
+#: results page or page 4 of a paginated archive carries a heading and then
+#: nothing but links. It is not junk — it is a real page — but indexing it adds
+#: no answer a reader can use, and enough of them push the pages that do answer
+#: off the first result page.
+#:
+#: The test is links against prose, not links alone: a government department's
+#: homepage carries forty links and a paragraph about the department, and that
+#: paragraph is what a navigational query is looking for. Only a page whose
+#: prose has all but run out is refused.
+LISTING_MIN_LINKS = 20
+
+#: Characters of body text a page must carry per link before it stops reading
+#: as a list. Forty links need 1,200 characters of prose to pass.
+LISTING_CHARS_PER_LINK = 30
+
 #: A title shorter than this is a filename or a placeholder, not a heading.
 MIN_TITLE_CHARS = 3
 
@@ -140,6 +156,11 @@ class QualityAgent:
                 score=0.0,
             )
 
+        # A list of other pages, not a page. Checked before the junk markers
+        # because it is a judgement about shape, not about a word.
+        if is_listing(body, document.link_count):
+            return QualityVerdict(ok=False, reason="listing_page", score=0.0)
+
         # Junk is looked for in the title as well as the body. A 404 page can
         # carry a long body of navigation and still be a 404.
         for marker in JUNK_MARKERS:
@@ -178,11 +199,14 @@ class QualityAgent:
 
 __all__ = [
     "JUNK_MARKERS",
+    "LISTING_CHARS_PER_LINK",
+    "LISTING_MIN_LINKS",
     "MIN_BODY_CHARS",
     "MIN_TITLE_CHARS",
     "QualityAgent",
     "QualityVerdict",
     "digest_of",
+    "is_listing",
 ]
 
 
@@ -201,6 +225,14 @@ CONTRACT = {
     "reports_to": _contract_rules.SUPERVISOR,
     "rules": [
         _contract_rules.Rule("MIN_WORDS", globals().get("MIN_WORDS"), _contract_rules.at_least(1), "MIN_WORDS must satisfy at_least(1)"),
+        # A listing rule that admits everything is not a rule. The floor keeps
+        # someone from setting the link threshold to zero in a hurry.
+        _contract_rules.Rule(
+            "LISTING_MIN_LINKS",
+            LISTING_MIN_LINKS,
+            _contract_rules.at_least(5),
+            "LISTING_MIN_LINKS must stay high enough to mean 'a list of pages'",
+        ),
     ],
 }
 
@@ -302,6 +334,19 @@ MAX_TITLE_WORDS = 4
 BORROWED_BRANDS: frozenset[str] = frozenset(
     {"youtube", "facebook", "instagram", "whatsapp", "google", "apple", "samsung", "amazon"}
 )
+
+
+def is_listing(body: str, link_count: int) -> bool:
+    """Whether a page is a list of other pages rather than a page.
+
+    Two conditions, both required. A page with few links is never a listing
+    however short it is — that is a thin page, and `MIN_BODY_CHARS` already
+    refuses those. A page with many links and enough prose beside them is a
+    homepage or a hub, and it stays.
+    """
+    if link_count < LISTING_MIN_LINKS:
+        return False
+    return len(body) < link_count * LISTING_CHARS_PER_LINK
 
 
 def _tokens(value: str) -> set[str]:

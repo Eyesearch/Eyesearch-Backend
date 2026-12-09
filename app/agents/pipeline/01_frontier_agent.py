@@ -629,7 +629,15 @@ APPROVED_INDIAN_BRANDS: frozenset[str] = frozenset(
 #:
 #: The ceiling is still a stop, not a target: a site with twelve good pages
 #: finishes at twelve.
-UNIFORM_HOST_CAP = 200
+#:
+#: It was 200, and 200 was the wrong number for a different reason. A site with
+#: two hundred pages is not two hundred times as useful; on a marketplace or a
+#: restaurant guide it is two hundred near-identical pages, each one a row in the
+#: index, each one competing for the first result page with a page that actually
+#: answers a question. Fifty keeps the depth a public service needs — a transport
+#: corporation, a district portal, a bank's scheme pages — and stops one domain
+#: from owning a sixth of the index.
+UNIFORM_HOST_CAP = 50
 HARD_LIMIT_FOREIGN = 0
 
 

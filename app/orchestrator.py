@@ -495,6 +495,7 @@ class Orchestrator:
                 body_text=parsed.body_text,
                 schema_types=list(parsed.schema_types),
                 sitelinks=list(parsed.sitelinks),
+                link_count=len(parsed.links),
                 brand_name=clean_brand[:BRAND_CHAR_CAP],
                 clean_url=parsed.clean_url,
                 action_title=bounded_title[:TITLE_CHAR_CAP],

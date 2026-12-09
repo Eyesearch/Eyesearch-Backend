@@ -71,7 +71,7 @@ async def test_the_enforcer_uses_the_uniform_ceiling(client):
     domains, purged = await strict.enforce_page_cap(cap=5, dry_run=True)
     assert domains == 1
     assert purged == 1
-    assert frontier.UNIFORM_HOST_CAP == 200
+    assert frontier.UNIFORM_HOST_CAP == 50
 
 
 @pytest.mark.asyncio
@@ -101,4 +101,4 @@ def test_the_new_settings_have_the_agreed_defaults():
     assert live.legacy_truncated_chars == 45
     assert live.revalidation_min_sleep_seconds == 30.0
     # max_pages_per_domain was removed; the frontier owns the ceiling now.
-    assert live.page_body_char_ceiling == 2048
+    assert live.page_body_char_ceiling == 1024

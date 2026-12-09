@@ -46,7 +46,7 @@ async def test_a_host_over_its_ceiling_loses_only_the_excess(client, store):
 
     assert domains == 1
     assert purged == 3
-    assert frontier.get_host_hard_limit("shop.in") == 200
+    assert frontier.get_host_hard_limit("shop.in") == 50
 
 
 @pytest.mark.asyncio
@@ -59,4 +59,4 @@ async def test_a_government_host_is_not_capped_at_five(client, store):
 
     assert domains == 0
     assert purged == 0
-    assert frontier.get_host_hard_limit("big.gov.in") == 200
+    assert frontier.get_host_hard_limit("big.gov.in") == 50

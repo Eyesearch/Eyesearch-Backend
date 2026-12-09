@@ -297,8 +297,8 @@ def test_the_ceiling_comes_from_the_frontier():
 
     frontier = load_agent("01_frontier_agent")
 
-    assert frontier.get_host_hard_limit("karnataka.gov.in") == 200
-    assert frontier.get_host_hard_limit("shop.in") == 200
+    assert frontier.get_host_hard_limit("karnataka.gov.in") == 50
+    assert frontier.get_host_hard_limit("shop.in") == 50
     assert frontier.get_host_hard_limit("shop.example") == 0
 
 

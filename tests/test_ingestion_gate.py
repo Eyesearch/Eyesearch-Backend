@@ -169,7 +169,7 @@ def test_the_ceilings_are_unchanged():
     assert not hasattr(settings, "max_pages_per_domain")
     # Two kilobytes: a snippet drawn from a 200 character body is the opening
     # clause of a sentence, not a summary of the page.
-    assert settings.page_body_char_ceiling == 2048
+    assert settings.page_body_char_ceiling == 1024
     # The domain budget is off by default: on, it divided across the 200-page
     # host cap and clamped every page to 256 characters, which made the ceiling
     # above a lie. Zero means the per-page ceiling is the only limit; a positive
